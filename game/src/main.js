@@ -1,160 +1,157 @@
-// Main — boot, input (mouse + keyboard), the frame loop and screenshot poses.
-// Twinlight Atelier: spot every difference between each painting and its twin.
+// main.js — input (mouse, keyboard reticle, buttons), the loop, shot staging.
 import { LEVELS } from './levels.js';
-import { createGame, guess, remaining, setDifficulty, startLevel, tick, useHint } from './state.js';
-import { VIEW, draw, inPanel, layoutButtons, panelScenePoint } from './render.js';
+import { game, startLevel, tryMark, useHint, tick, remaining, say, W, H } from './state.js';
+import { render, pointerScene, BUTTONS } from './render.js';
+import { sfx, setMuted, isMuted } from './audio.js';
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
 const ctx = canvas.getContext('2d');
-const game = createGame();
-const reticle = { x: 300, y: 300, active: false };
-const lens = { x: 300, y: 300, active: false }; // twin magnifier, scene coords
-let view = { scale: 1, ox: 0, oy: 0 };
-let lastFrame = performance.now();
-const shot = new URLSearchParams(location.search).get('shot');
+const status = document.getElementById('status');
 
-function resize() {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = Math.round(innerWidth * dpr);
-  canvas.height = Math.round(innerHeight * dpr);
-  view.scale = Math.min(canvas.width / VIEW.w, canvas.height / VIEW.h);
-  view.ox = (canvas.width - VIEW.w * view.scale) / 2;
-  view.oy = (canvas.height - VIEW.h * view.scale) / 2;
+function fitCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
-addEventListener('resize', resize);
-resize();
+fitCanvas();
+window.addEventListener('resize', fitCanvas);
 
 function announce() {
-  const lv = LEVELS[game.levelIndex];
-  status.textContent = game.screen === 'playing'
-    ? `${lv.name}: found ${game.found.size} of ${lv.diffs.length}, ${remaining(game)} remaining, ${Math.ceil(game.timeLeft)} seconds left, score ${game.score}.`
-    : `Twinlight Atelier: ${game.screen}. Score ${game.score}.`;
+  status.textContent = game.screen === 'play'
+    ? `${LEVELS[game.level].name}: ${game.found.size} found, ${remaining()} still hiding, ${Math.ceil(game.timeLeft)} seconds left.`
+    : `The Twin Gallery, ${game.screen} screen.`;
 }
 
-function act(id, now) {
-  if (id === 'start' || id === 'again') { game.score = 0; game.stars = []; game.totalFound = 0; startLevel(game, 0, now); }
-  else if (id.startsWith('level:')) { game.score = 0; game.stars = []; startLevel(game, Number(id.slice(6)), now); }
-  else if (id === 'next') startLevel(game, game.levelIndex + 1, now);
-  else if (id === 'replay' || id === 'retry' || id === 'restart') startLevel(game, game.levelIndex, now);
-  else if (id.startsWith('difficulty:')) { setDifficulty(game, id.slice(11)); }
-  else if (id === 'lens') game.lensOn = !game.lensOn;
-  else if (id === 'gallery') game.screen = 'title';
-  else if (id === 'hint') useHint(game, now);
-  else if (id === 'pause') game.screen = game.screen === 'paused' ? 'playing' : 'paused';
-  else if (id === 'resume') game.screen = 'playing';
+function toCanvas(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) };
+}
+
+canvas.addEventListener('pointermove', (e) => {
+  game.pointer = toCanvas(e);
+  game.useReticle = false;
+});
+canvas.addEventListener('pointerdown', (e) => {
+  const p = toCanvas(e);
+  game.pointer = p;
+  if (game.screen === 'title') {
+    ['relaxed', 'classic', 'expert'].forEach((m, i) => {
+      const x = 400 + i * 172;
+      if (p.x >= x && p.x <= x + 156 && p.y >= 386 && p.y <= 442) { game.mode = m; sfx.click(); }
+    });
+    if (p.x >= 500 && p.x <= 780 && p.y >= 506 && p.y <= 574) { startLevel(0, false); announce(); }
+    return;
+  }
+  if (game.screen === 'pause') { game.screen = 'play'; return; }
+  if (game.screen === 'complete' || game.screen === 'victory') { advance(); return; }
+  if (game.screen === 'over') { startLevel(game.level); return; }
+  // bottom buttons
+  for (const b of BUTTONS) {
+    if (p.x >= b.x && p.x <= b.x + b.w && p.y >= 702 && p.y <= 764) { press(b.id); return; }
+  }
+  // level chips
+  for (let i = 0; i < LEVELS.length; i++) {
+    if (Math.hypot(p.x - (40 + i * 40), p.y - 92) <= 16) { startLevel(i); announce(); return; }
+  }
+  const spot = pointerScene();
+  if (spot) { tryMark(spot.panel, spot.x, spot.y); announce(); }
+});
+
+function press(id) {
+  if (id === 'pause' && game.screen === 'play') game.screen = 'pause';
+  else if (id === 'restart') startLevel(game.level);
+  else if (id === 'lens') { game.lens = !game.lens; say(game.lens ? 'Twin lens on — sweep either painting' : 'Twin lens off', 1500); }
+  else if (id === 'hint') useHint();
+  sfx.click();
   announce();
 }
 
-function toView(event) {
-  const rect = canvas.getBoundingClientRect();
-  const px = (event.clientX - rect.left) * (canvas.width / rect.width);
-  const py = (event.clientY - rect.top) * (canvas.height / rect.height);
-  return { x: (px - view.ox) / view.scale, y: (py - view.oy) / view.scale };
+function advance() {
+  if (game.screen === 'victory' || game.level >= LEVELS.length - 1) startLevel(0, false);
+  else startLevel(game.level + 1);
+  announce();
 }
 
-canvas.addEventListener('pointermove', (event) => {
-  const { x, y } = toView(event);
-  const panel = inPanel(x, y);
-  if (panel >= 0 && game.screen === 'playing') {
-    const point = panelScenePoint(panel, x, y);
-    lens.x = point.x; lens.y = point.y; lens.active = true;
-    reticle.x = point.x; reticle.y = point.y;
-  } else lens.active = false;
-});
-canvas.addEventListener('pointerleave', () => { lens.active = false; });
-
-canvas.addEventListener('pointerdown', (event) => {
-  const now = performance.now();
-  const { x, y } = toView(event);
-  const button = layoutButtons(game).find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-  if (button && game.screen !== 'title') { act(button.id, now); return; }
-  if (button && game.screen === 'title') { act(button.id, now); return; }
-  const panel = inPanel(x, y);
-  if (panel >= 0 && game.screen === 'playing') {
-    const point = panelScenePoint(panel, x, y);
-    reticle.x = point.x; reticle.y = point.y;
-    guess(game, point.x, point.y, panel, now);
+window.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (k.startsWith('arrow')) {
+    e.preventDefault();
+    game.useReticle = true;
+    const step = e.shiftKey ? 6 : 18;
+    if (k === 'arrowleft') game.reticle.x = Math.max(8, game.reticle.x - step);
+    if (k === 'arrowright') game.reticle.x = Math.min(592, game.reticle.x + step);
+    if (k === 'arrowup') game.reticle.y = Math.max(8, game.reticle.y - step);
+    if (k === 'arrowdown') game.reticle.y = Math.min(532, game.reticle.y + step);
+    return;
+  }
+  if (k === 'enter' || k === ' ') {
+    e.preventDefault();
+    if (game.screen === 'title') { startLevel(0, false); }
+    else if (game.screen === 'complete' || game.screen === 'victory') advance();
+    else if (game.screen === 'over') startLevel(game.level);
+    else if (game.screen === 'pause') game.screen = 'play';
+    else if (game.useReticle) tryMark(game.reticle.panel, game.reticle.x, game.reticle.y);
     announce();
+    return;
   }
-});
-
-addEventListener('keydown', (event) => {
-  const now = performance.now();
-  const step = event.shiftKey ? 54 : 20;
-  const key = event.key.toLowerCase();
-  if (key.startsWith('arrow')) {
-    reticle.active = true;
-    if (key === 'arrowleft') reticle.x = Math.max(0, reticle.x - step);
-    if (key === 'arrowright') reticle.x = Math.min(600, reticle.x + step);
-    if (key === 'arrowup') reticle.y = Math.max(0, reticle.y - step);
-    if (key === 'arrowdown') reticle.y = Math.min(600, reticle.y + step);
-    lens.x = reticle.x; lens.y = reticle.y; lens.active = true;
-    event.preventDefault();
-  } else if ((key === 'enter' || key === ' ') && game.screen === 'playing') {
-    guess(game, reticle.x, reticle.y, 0, now); announce(); event.preventDefault();
-  } else if (key === 'h') { useHint(game, now); announce(); }
-  else if (key === 'p' || key === 'escape') act('pause', now);
-  else if (key === 'r' && game.screen !== 'title') act('restart', now);
-  else if (key === 'enter' && game.screen === 'title') act('start', now);
-  else if (key === 'enter' && game.screen === 'levelComplete') act('next', now);
-  else if (key === 'enter' && game.screen === 'timeUp') act('retry', now);
-});
-
-// Screenshot poses (?shot=cover|play|hint|end): real game states, frozen
-// mid-hunt so the maker can photograph the game exactly as it plays.
-function poseForScreenshot(name) {
-  const now = performance.now();
-  const foundUpTo = (count) => LEVELS[game.levelIndex].diffs.slice(0, count).forEach((d) => game.found.add(d.id));
-  const showLens = (x, y) => { lens.x = x; lens.y = y; lens.active = true; game.lensOn = true; };
-  if (name === 'cover') {
-    // Coral Reef mid-hunt, twin lens enlarged on the turtle difference
-    startLevel(game, 6, now); foundUpTo(4);
-    game.score = 3120; game.streak = 4; game.bestStreak = 4; game.timeLeft = 118; game.mistakes = 1;
-    game.message = 'The lead fish changed colour  +364'; game.messageUntil = now + 60000;
-    game.lastFind = { id: 'leader', at: now - 900 };
-    showLens(308, 486); // lens on the pearl clam
-  } else if (name === 'play') {
-    startLevel(game, 2, now); foundUpTo(3);
-    game.score = 1840; game.streak = 3; game.timeLeft = 71; game.mistakes = 1;
-    game.message = 'The banner sign changed  +299'; game.messageUntil = now + 60000;
-    showLens(452, 286);
-  } else if (name === 'hint') {
-    // Desert Caravan with a pulsing hint ring and the lens on the camel
-    startLevel(game, 7, now); foundUpTo(5);
-    game.score = 4260; game.streak = 2; game.timeLeft = 104; game.hintsLeft = 2;
-    game.hintId = LEVELS[7].diffs[7].id; game.hintUntil = now + 60000;
-    game.message = 'Hint: look where the ring pulses  (−150)'; game.messageUntil = now + 60000;
-    showLens(478, 238); // lens on the tent flag
-  } else if (name === 'end') {
-    startLevel(game, 7, now); foundUpTo(12);
-    game.score = 14840; game.levelScore = 3210; game.bestStreak = 9; game.totalMistakes = 6;
-    game.stars = [3, 3, 2, 3, 3, 2, 3, 3]; game.timeLeft = 52; game.screen = 'victory';
-  } else if (name === 'bakery') {
-    startLevel(game, 1, now); foundUpTo(2);
-    game.score = 1120; game.streak = 2; game.timeLeft = 64;
-    game.message = 'The clock tells another time  +253'; game.messageUntil = now + 60000;
-    showLens(468, 430);
-  } else if (name === 'alpine') {
-    startLevel(game, 3, now); foundUpTo(3);
-    game.score = 2380; game.streak = 3; game.timeLeft = 82;
-    game.message = 'The icicles melted  +299'; game.messageUntil = now + 60000;
-  } else if (name === 'title') {
-    game.screen = 'title';
-  }
+  if (k >= '1' && k <= '6') { startLevel(Number(k) - 1, game.screen !== 'title'); announce(); return; }
+  if (k === 'h') useHint();
+  else if (k === 'l') press('lens');
+  else if (k === 'p') { if (game.screen === 'play') game.screen = 'pause'; else if (game.screen === 'pause') game.screen = 'play'; }
+  else if (k === 'r') startLevel(game.level);
+  else if (k === 's') { setMuted(!isMuted()); say(isMuted() ? 'Sound off' : 'Sound on', 1200); }
+  else if (k === 'escape') game.screen = 'title';
   announce();
-}
-if (shot) poseForScreenshot(shot);
+});
 
+// Screenshot staging: ?shot=cover|play|hint|end freezes a composed moment of
+// real gameplay (found markers, counter, caption) for the entry dossier.
+function stageShot(name) {
+  game.frozen = true;
+  const setup = (level, foundIds, timeLeft, score, streak, caption) => {
+    game.mode = 'classic';
+    startLevel(level, false);
+    game.found = new Set(foundIds);
+    game.timeLeft = timeLeft;
+    game.score = score;
+    game.streak = streak;
+    game.bestStreak = streak;
+    game.caption = caption;
+    game.captionUntil = performance.now() + 60000;
+    game.screen = 'play';
+  };
+  if (name === 'cover') {
+    setup(1, ['lantern', 'fruit', 'moon', 'balloon'], 86, 2140, 4, 'The grand lantern turned teal  +168');
+  } else if (name === 'play') {
+    setup(0, ['lighthouse', 'sail'], 74, 860, 2, 'The big sail turned violet  +132');
+  } else if (name === 'hint') {
+    setup(4, ['turtle', 'jelly', 'hero-fish', 'coral'], 118, 3120, 4, 'The dashed ring is hiding something…');
+    game.hintsLeft = 2;
+    game.hintId = 'starfish';
+    game.hintUntil = performance.now() + 60000;
+    game.lens = true;
+    game.pointer = { x: 654 + 2 + 498, y: 116 + 26 + 258 };
+  } else if (name === 'alpine') {
+    setup(2, ['scarf', 'window', 'sled'], 92, 1540, 3, 'The snowman scarf turned violet  +156');
+  } else if (name === 'glass') {
+    setup(3, ['parrot-wing', 'tulips', 'pot'], 101, 1680, 3, 'The parrot wing turned teal  +156');
+  } else if (name === 'end') {
+    setup(5, LEVELS[5].diffs.map((d) => d.id), 63, 9860, 10, 'Painting complete! Time bonus +504');
+    game.stars = [3, 3, 2, 3, 2, 3];
+  }
+}
+
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot) stageShot(shot);
+announce();
+
+let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - lastFrame) / 1000);
-  lastFrame = now;
-  if (!shot) tick(game, dt, now);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#171126'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
-  draw(ctx, game, now, reticle.active ? reticle : null, lens.active ? lens : null);
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  tick(dt);
+  render(ctx, now);
   requestAnimationFrame(frame);
 }
-announce();
 requestAnimationFrame(frame);

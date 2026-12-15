@@ -1,170 +1,132 @@
-// Game state — scoring, timer, hints, mistakes and campaign progress.
-// Pure logic with no canvas in it, so it can be tested headlessly.
-import { LEVELS } from './levels.js';
+// state.js — one game in progress: level, finds, timer, combo, hints, tour.
+import { LEVELS, MODES } from './levels.js';
+import { sfx } from './audio.js';
 
-export const WRONG_TIME_PENALTY = 4;
-export const HINT_COST = 150;
-export const FIND_POINTS = 200;
+export const W = 1280, H = 800;
+export const PANEL = { y: 116, w: 604, h: 568, leftX: 22, rightX: 654, sceneDy: 26 };
+export const SCENE = { w: 600, h: 540 };
 
-// Three ways to tour the atelier. Relaxed is a Sunday stroll with extra
-// hints; Expert trades time and hints for a 1.5x score multiplier.
-export const DIFFICULTIES = {
-  relaxed: { id: 'relaxed', label: 'Relaxed', blurb: '1.5x time · +2 hints · gentle', timeScale: 1.5, hintBonus: 2, wrongPenalty: 2, scoreScale: 0.8 },
-  classic: { id: 'classic', label: 'Classic', blurb: 'the original hunt', timeScale: 1, hintBonus: 0, wrongPenalty: 4, scoreScale: 1 },
-  expert: { id: 'expert', label: 'Expert', blurb: '0.7x time · 1 hint · 1.5x score', timeScale: 0.7, hintBonus: -2, wrongPenalty: 6, scoreScale: 1.5 },
+export const game = {
+  screen: 'title',          // title | play | pause | complete | over | victory
+  mode: 'classic',
+  level: 0,
+  found: new Set(),
+  score: 0,
+  tourScore: 0,
+  streak: 0,
+  bestStreak: 0,
+  hintsLeft: 3,
+  timeLeft: 0,
+  timeTotal: 1,
+  caption: '',
+  captionUntil: 0,
+  hintId: null,
+  hintUntil: 0,
+  missMarks: [],            // {panel,x,y,until}
+  popMarks: [],             // {id,at}
+  stars: LEVELS.map(() => 0),
+  lens: false,
+  pointer: null,            // {x,y} in canvas coords
+  reticle: { x: 300, y: 270, panel: 0 },
+  useReticle: false,
+  shakeUntil: 0,
+  lastTickSec: -1,
+  frozen: false,            // screenshot staging: timer held still
 };
-export function difficulty(game) { return DIFFICULTIES[game.difficulty] ?? DIFFICULTIES.classic; }
-export function setDifficulty(game, id) {
-  if (DIFFICULTIES[id]) game.difficulty = id;
-  return difficulty(game);
-}
-// Combo tier from the current streak: x1.0 cold, up to x1.8 on fire.
-export function comboMultiplier(game) {
-  return 1 + Math.min(8, Math.max(0, game.streak)) * 0.1;
-}
 
-export function createGame() {
-  return {
-    screen: 'title', // title | playing | paused | levelComplete | timeUp | victory
-    levelIndex: 0,
-    found: new Set(),
-    score: 0,
-    levelScore: 0,
-    mistakes: 0,
-    hintsLeft: LEVELS[0].hints,
-    hintId: null,
-    hintUntil: 0,
-    timeLeft: LEVELS[0].time,
-    levelTime: LEVELS[0].time,
-    streak: 0,
-    bestStreak: 0,
-    totalFound: 0,
-    totalMistakes: 0,
-    stars: [],
-    message: '',
-    messageUntil: 0,
-    lastFind: null, // {id, at} for the marker pop animation
-    wrongMarks: [], // {x, y, panel, at}
-    startedAt: 0,
-    difficulty: 'classic',
-    lensOn: true, // twin magnifier lens follows the pointer (M toggles)
-    foundLog: [], // labels of differences found this painting, newest last
-  };
-}
+export function levelDef() { return LEVELS[game.level]; }
+export function remaining() { return levelDef().diffs.length - game.found.size; }
+export function comboMul() { return 1 + Math.min(game.streak, 8) * 0.1; }
 
-export function level(game) { return LEVELS[game.levelIndex]; }
-export function remaining(game) { return level(game).diffs.length - game.found.size; }
-
-export function startLevel(game, index, now) {
-  game.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+export function startLevel(idx, keepTour = true) {
+  game.level = idx;
   game.found = new Set();
-  game.levelScore = 0;
-  game.mistakes = 0;
-  const mode = difficulty(game);
-  game.hintsLeft = Math.max(1, level(game).hints + mode.hintBonus);
-  game.hintId = null;
-  game.timeLeft = Math.round(level(game).time * mode.timeScale);
-  game.levelTime = game.timeLeft;
-  game.foundLog = [];
   game.streak = 0;
-  game.wrongMarks = [];
-  game.lastFind = null;
-  game.screen = 'playing';
-  game.startedAt = now;
-  say(game, `${level(game).name} — find ${level(game).diffs.length} differences`, now, 2600);
-  return game;
+  game.hintId = null;
+  game.missMarks = [];
+  game.popMarks = [];
+  const mode = MODES[game.mode];
+  game.hintsLeft = mode.hints;
+  game.timeTotal = Math.round(levelDef().time * mode.timeMul);
+  game.timeLeft = game.timeTotal;
+  game.lastTickSec = -1;
+  if (!keepTour) { game.tourScore = 0; game.stars = LEVELS.map(() => 0); }
+  game.score = game.tourScore;
+  game.screen = 'play';
+  say(`${levelDef().name} — find ${levelDef().diffs.length} differences`, 2600);
 }
 
-export function say(game, message, now, ms = 1800) {
-  game.message = message;
-  game.messageUntil = now + ms;
+export function say(text, ms = 2400) {
+  game.caption = text;
+  game.captionUntil = performance.now() + ms;
 }
 
-/** A click in scene coordinates on either panel. Returns what happened. */
-export function guess(game, x, y, panel, now) {
-  if (game.screen !== 'playing') return 'ignored';
-  const hit = level(game).diffs.find(
-    (d) => !game.found.has(d.id) && Math.hypot(d.x - x, d.y - y) <= d.r + 6,
-  );
+export function tryMark(panel, sx, sy) {
+  if (game.screen !== 'play') return;
+  const now = performance.now();
+  const hit = levelDef().diffs.find((df) => {
+    if (game.found.has(df.id)) return false;
+    const near = (x, y) => Math.hypot(sx - x, sy - y) <= df.r;
+    return near(df.x, df.y) || (df.alt && near(df.alt[0], df.alt[1]));
+  });
   if (hit) {
     game.found.add(hit.id);
-    game.totalFound += 1;
     game.streak += 1;
     game.bestStreak = Math.max(game.bestStreak, game.streak);
-    const streakBonus = Math.min(120, (game.streak - 1) * 30);
-    const gained = Math.round((FIND_POINTS + streakBonus) * comboMultiplier(game) * difficulty(game).scoreScale);
-    game.foundLog.push(hit.label);
-    game.score += gained;
-    game.levelScore += gained;
-    game.lastFind = { id: hit.id, at: now };
+    const pts = Math.round(120 * comboMul() * MODES[game.mode].scoreMul);
+    game.score += pts;
+    game.popMarks.push({ id: hit.id, at: now });
     if (game.hintId === hit.id) game.hintId = null;
-    if (remaining(game) === 0) {
-      const timeBonus = Math.round(game.timeLeft * 5 * difficulty(game).scoreScale);
-      game.score += timeBonus;
-      game.levelScore += timeBonus;
-      game.stars[game.levelIndex] = starRating(game);
-      game.screen = game.levelIndex === LEVELS.length - 1 ? 'victory' : 'levelComplete';
-      say(game, `Painting complete! +${timeBonus} time bonus`, now, 4000);
-      return 'complete';
-    }
-    say(game, `${hit.label}  +${gained}`, now);
-    return 'found';
+    say(`${hit.label}  +${pts}`, 2600);
+    sfx.find(game.streak);
+    if (game.found.size === levelDef().diffs.length) finishLevel();
+  } else {
+    game.streak = 0;
+    const cost = MODES[game.mode].wrongSecs;
+    game.timeLeft = Math.max(0, game.timeLeft - cost);
+    game.score = Math.max(game.tourScore, game.score - 40);
+    game.missMarks.push({ panel, x: sx, y: sy, until: now + 900 });
+    game.shakeUntil = now + 260;
+    say(`Not a difference — minus ${cost} seconds`, 1600);
+    sfx.miss();
+    if (game.timeLeft <= 0) gameOver();
   }
-  // Clicking an already-found difference is a gentle no-op, not a mistake.
-  const already = level(game).diffs.find(
-    (d) => game.found.has(d.id) && Math.hypot(d.x - x, d.y - y) <= d.r + 6,
-  );
-  if (already) { say(game, 'Already found that one', now, 900); return 'already'; }
-  game.mistakes += 1;
-  game.totalMistakes += 1;
-  game.streak = 0;
-  const penalty = difficulty(game).wrongPenalty;
-  game.timeLeft = Math.max(0, game.timeLeft - penalty);
-  game.wrongMarks.push({ x, y, panel, at: now });
-  say(game, `Not a difference — ${penalty} seconds lost`, now, 1400);
-  if (game.timeLeft <= 0) game.screen = 'timeUp';
-  return 'wrong';
 }
 
-export function useHint(game, now) {
-  if (game.screen !== 'playing') return null;
-  if (game.hintsLeft <= 0) { say(game, 'No hints left in this painting', now); return null; }
-  const unfound = level(game).diffs.filter((d) => !game.found.has(d.id));
-  if (!unfound.length) return null;
-  // Hint the difference the player has had longest to miss: the first unfound.
-  const target = unfound[0];
+export function useHint() {
+  if (game.screen !== 'play' || game.hintsLeft <= 0) return;
+  const left = levelDef().diffs.filter((df) => !game.found.has(df.id));
+  if (!left.length) return;
   game.hintsLeft -= 1;
-  game.score = Math.max(0, game.score - HINT_COST);
-  game.levelScore = Math.max(0, game.levelScore - HINT_COST);
-  game.hintId = target.id;
-  game.hintUntil = now + 3200;
-  say(game, `Hint: look where the ring pulses  (−${HINT_COST})`, now, 2400);
-  return target;
+  game.hintId = left[Math.floor(Math.random() * left.length)].id;
+  game.hintUntil = performance.now() + 3200;
+  game.score = Math.max(game.tourScore, game.score - 120);
+  say('The dashed ring is hiding something…', 2000);
+  sfx.hint();
 }
 
-export function tick(game, dtSeconds, now) {
-  if (game.screen !== 'playing') return;
-  game.timeLeft = Math.max(0, game.timeLeft - dtSeconds);
-  if (game.hintId && now > game.hintUntil) game.hintId = null;
-  game.wrongMarks = game.wrongMarks.filter((m) => now - m.at < 900);
-  if (game.timeLeft <= 0) {
-    game.screen = 'timeUp';
-    say(game, 'Time is up — the twin keeps its secrets', now, 4000);
-  }
+function finishLevel() {
+  const bonus = Math.round(game.timeLeft * 8 * MODES[game.mode].scoreMul);
+  game.score += bonus;
+  const frac = game.timeLeft / game.timeTotal;
+  const stars = frac > 0.42 ? 3 : frac > 0.18 ? 2 : 1;
+  game.stars[game.level] = Math.max(game.stars[game.level], stars);
+  game.tourScore = game.score;
+  say(`Painting complete! Time bonus +${bonus}`, 4000);
+  sfx.win();
+  game.screen = game.level === LEVELS.length - 1 && game.stars.every((s) => s > 0) ? 'victory' : 'complete';
 }
 
-export function starRating(game) {
-  const clean = game.mistakes === 0;
-  const swift = game.timeLeft >= (game.levelTime || level(game).time) * 0.35;
-  if (clean && swift) return 3;
-  if (game.mistakes <= 2 || swift) return 2;
-  return 1;
+function gameOver() {
+  game.screen = 'over';
+  say('The gallery lights dim…', 3000);
+  sfx.lose();
 }
 
-export function rankTitle(game) {
-  const stars = game.stars.reduce((a, b) => a + (b || 0), 0);
-  if (stars >= 21) return 'Master of Twinlight';
-  if (stars >= 16) return 'Eagle-eyed Curator';
-  if (stars >= 10) return 'Gallery Detective';
-  return 'Apprentice Spotter';
+export function tick(dt) {
+  if (game.screen !== 'play' || game.frozen) return;
+  game.timeLeft -= dt;
+  const sec = Math.ceil(game.timeLeft);
+  if (sec <= 10 && sec > 0 && sec !== game.lastTickSec) { game.lastTickSec = sec; sfx.tick(); }
+  if (game.timeLeft <= 0) { game.timeLeft = 0; gameOver(); }
 }

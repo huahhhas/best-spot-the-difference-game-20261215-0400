@@ -1,5 +1,5 @@
-// Twinlight Atelier — Grand Tour hand-in (Node 22, standard library only).
-// Eight paired paintings, 68 differences, twin magnifier lens, three
+// The Twin Gallery — spot-the-difference hand-in (Node 22, standard library only).
+// Six paired paintings, fifty-six differences, a twin magnifier lens, three
 // difficulty modes and a combo meter; all art is drawn in code on canvas.
 // Copies game/ and screenshots/ beside this file to /output (or
 // MAKEFUN_OUTPUT_DIR outside the grader) and writes dossier.json with
@@ -25,18 +25,17 @@ const caps: DossierCaps = {
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
-}
+if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
 const dossier = buildDossier(out, caps);
 writeFileSync(join(out, 'dossier.json'), dossier);
 const shots = existsSync(join(here, 'screenshots'))
-  ? ['1-cover.jpg', '2-market.jpg', '3-desert.jpg', '4-victory.jpg'].filter((name) =>
+  ? ['1-cover.jpg', '2-harbor.jpg', '3-reef.jpg', '4-desert.jpg'].filter((name) =>
       existsSync(join(out, 'screenshots', name)),
     )
   : [];
 if (shots.length < 3) throw new Error(`expected at least 3 screenshots, found ${shots.length}`);
 console.log(
-  `Twinlight Atelier: game, ${shots.length} screenshots and dossier.json ` +
+  `The Twin Gallery: game, ${shots.length} screenshots and dossier.json ` +
     `(${Buffer.byteLength(dossier)} bytes) written to ${out}`,
 );

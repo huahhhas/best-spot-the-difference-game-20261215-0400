@@ -1,151 +1,172 @@
-// Brush — small drawing primitives every painting is built from.
-// A seeded rng keeps both panels pixel-identical except for the differences.
+// brush.js — painter's toolkit: seeded scatter (identical on both panels),
+// gradients, soft shapes and the little motifs every scene is built from.
 
 export function makeRng(seed) {
-  let state = seed >>> 0 || 1;
+  let s = seed >>> 0;
   return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 4294967296;
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
   };
 }
 
-export function circle(ctx, x, y, r, fill) {
-  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+export function vgrad(c, x, y, w, h, stops) {
+  const g = c.createLinearGradient(x, y, x, y + h);
+  for (const [at, col] of stops) g.addColorStop(at, col);
+  c.fillStyle = g;
+  c.fillRect(x, y, w, h);
 }
 
-export function ellipse(ctx, x, y, rx, ry, fill, rot = 0) {
-  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+export function glow(c, x, y, r, col) {
+  const g = c.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, col);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = g;
+  c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
 }
 
-export function rect(ctx, x, y, w, h, fill) {
-  if (fill) ctx.fillStyle = fill;
-  ctx.fillRect(x, y, w, h);
+export function rr(c, x, y, w, h, r) {
+  c.beginPath();
+  c.roundRect(x, y, w, h, r);
 }
 
-export function roundRect(ctx, x, y, w, h, r, fill) {
-  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+export function circ(c, x, y, r, col) {
+  c.fillStyle = col;
+  c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
 }
 
-export function poly(ctx, points, fill) {
-  ctx.beginPath();
-  points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-  ctx.closePath();
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+export function ell(c, x, y, rx, ry, col, rot = 0) {
+  c.fillStyle = col;
+  c.beginPath(); c.ellipse(x, y, rx, ry, rot, 0, 7); c.fill();
 }
 
-export function line(ctx, x1, y1, x2, y2, stroke, width = 3) {
-  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
-  ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.stroke();
+export function poly(c, pts, col) {
+  c.fillStyle = col;
+  c.beginPath();
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  c.closePath(); c.fill();
 }
 
-export function curve(ctx, x1, y1, cx, cy, x2, y2, stroke, width = 3) {
-  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(cx, cy, x2, y2);
-  ctx.strokeStyle = stroke; ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.stroke();
+export function line(c, x1, y1, x2, y2, col, w = 2) {
+  c.strokeStyle = col; c.lineWidth = w; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
 }
 
-export function gradient(ctx, x, y, w, h, stops) {
-  const g = ctx.createLinearGradient(x, y, x, y + h);
-  for (const [at, colour] of stops) g.addColorStop(at, colour);
-  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
-}
-
-export function star(ctx, x, y, r, fill, points = 5) {
-  ctx.beginPath();
-  for (let i = 0; i < points * 2; i++) {
+export function star(c, x, y, r, col, rot = -Math.PI / 2) {
+  c.fillStyle = col;
+  c.beginPath();
+  for (let i = 0; i < 10; i++) {
     const rad = i % 2 ? r * 0.45 : r;
-    const a = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+    const a = rot + (i * Math.PI) / 5;
     const px = x + Math.cos(a) * rad, py = y + Math.sin(a) * rad;
-    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    i ? c.lineTo(px, py) : c.moveTo(px, py);
   }
-  ctx.closePath();
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  c.closePath(); c.fill();
 }
 
-export function cloud(ctx, x, y, s, fill = '#ffffff') {
-  ellipse(ctx, x, y, 42 * s, 20 * s, fill);
-  ellipse(ctx, x - 30 * s, y + 6 * s, 28 * s, 15 * s, fill);
-  ellipse(ctx, x + 32 * s, y + 6 * s, 30 * s, 16 * s, fill);
-  ellipse(ctx, x + 2 * s, y - 12 * s, 26 * s, 17 * s, fill);
+export function heart(c, x, y, s, col) {
+  c.fillStyle = col;
+  c.beginPath();
+  c.moveTo(x, y + s * 0.9);
+  c.bezierCurveTo(x - s * 1.4, y, x - s * 0.7, y - s * 1.1, x, y - s * 0.35);
+  c.bezierCurveTo(x + s * 0.7, y - s * 1.1, x + s * 1.4, y, x, y + s * 0.9);
+  c.fill();
 }
 
-export function pine(ctx, x, y, s, green = '#2e7d5b', trunk = '#6b4632') {
-  rect(ctx, x - 5 * s, y - 18 * s, 10 * s, 20 * s, trunk);
-  poly(ctx, [[x, y - 120 * s], [x - 34 * s, y - 52 * s], [x + 34 * s, y - 52 * s]], green);
-  poly(ctx, [[x, y - 96 * s], [x - 42 * s, y - 22 * s], [x + 42 * s, y - 22 * s]], green);
-  poly(ctx, [[x, y - 68 * s], [x - 48 * s, y + 2 * s], [x + 48 * s, y + 2 * s]], green);
+export function cloud(c, x, y, s, col) {
+  c.fillStyle = col;
+  for (const [dx, dy, r] of [[0, 0, 26], [-30, 6, 19], [30, 6, 21], [-12, -10, 20], [14, -8, 17]]) {
+    c.beginPath(); c.arc(x + dx * s, y + dy * s, r * s, 0, 7); c.fill();
+  }
+  rr(c, x - 48 * s, y, 96 * s, 16 * s, 8 * s); c.fill();
 }
 
-export function leaf(ctx, x, y, s, angle, fill) {
-  ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
-  ctx.beginPath(); ctx.moveTo(0, 0);
-  ctx.quadraticCurveTo(14 * s, -10 * s, 30 * s, 0);
-  ctx.quadraticCurveTo(14 * s, 10 * s, 0, 0);
-  ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+export function bird(c, x, y, s, col) {
+  c.strokeStyle = col; c.lineWidth = 2.4 * s; c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(x - 13 * s, y);
+  c.quadraticCurveTo(x - 5 * s, y - 8 * s, x, y);
+  c.quadraticCurveTo(x + 5 * s, y - 8 * s, x + 13 * s, y);
+  c.stroke();
 }
 
-export function flower(ctx, x, y, r, petal, centre = '#ffd166') {
+export function pine(c, x, y, h, col, snow = null) {
+  c.fillStyle = '#5a3d26';
+  c.fillRect(x - h * 0.035, y - h * 0.14, h * 0.07, h * 0.14);
+  for (let i = 0; i < 4; i++) {
+    const w = h * (0.46 - i * 0.09), ty = y - h * (0.12 + i * 0.21);
+    poly(c, [[x - w / 2, ty], [x + w / 2, ty], [x, ty - h * 0.34]], col);
+    if (snow) poly(c, [[x - w * 0.22, ty - h * 0.17], [x + w * 0.22, ty - h * 0.17], [x, ty - h * 0.34]], snow);
+  }
+}
+
+export function flower(c, x, y, r, petal, core = '#ffd94d') {
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    ell(c, x + Math.cos(a) * r, y + Math.sin(a) * r, r * 0.75, r * 0.5, petal, a);
+  }
+  circ(c, x, y, r * 0.55, core);
+}
+
+export function leafSprig(c, x, y, s, col, flip = 1) {
+  c.strokeStyle = col; c.lineWidth = 2 * s; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(x, y);
+  c.quadraticCurveTo(x + 6 * s * flip, y - 22 * s, x + 2 * s * flip, y - 44 * s); c.stroke();
   for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    circle(ctx, x + Math.cos(a) * r * 0.75, y + Math.sin(a) * r * 0.75, r * 0.62, petal);
+    const t = i / 5, ly = y - 8 * s - t * 34 * s;
+    ell(c, x + (i % 2 ? 9 : -7) * s * flip, ly, 9 * s, 4 * s, col, (i % 2 ? -0.6 : 0.6) * flip);
   }
-  circle(ctx, x, y, r * 0.5, centre);
 }
 
-export function bird(ctx, x, y, s, body, wing) {
-  ellipse(ctx, x, y, 16 * s, 11 * s, body, -0.25);
-  circle(ctx, x + 13 * s, y - 8 * s, 8 * s, body);
-  poly(ctx, [[x + 20 * s, y - 8 * s], [x + 30 * s, y - 5 * s], [x + 20 * s, y - 3 * s]], '#f4a261');
-  ellipse(ctx, x - 2 * s, y - 2 * s, 11 * s, 6 * s, wing, -0.5);
-  circle(ctx, x + 15 * s, y - 10 * s, 1.8 * s, '#22223b');
-  poly(ctx, [[x - 14 * s, y + 2 * s], [x - 26 * s, y - 4 * s], [x - 24 * s, y + 8 * s]], wing);
+export function lantern(c, x, y, r, col, glowCol) {
+  glow(c, x, y, r * 3.2, glowCol);
+  ell(c, x, y, r, r * 1.18, col);
+  c.strokeStyle = 'rgba(90,40,10,.45)'; c.lineWidth = 1.4;
+  for (const f of [-0.6, -0.3, 0, 0.3, 0.6]) {
+    c.beginPath(); c.ellipse(x, y, Math.abs(f) * r + 1, r * 1.18, 0, 0, 7); c.stroke();
+  }
+  c.fillStyle = '#7a4a1e';
+  c.fillRect(x - r * 0.42, y - r * 1.34, r * 0.84, r * 0.24);
+  c.fillRect(x - r * 0.42, y + r * 1.1, r * 0.84, r * 0.24);
+  line(c, x, y + r * 1.34, x, y + r * 1.85, '#e8b34b', 2);
+  circ(c, x, y + r * 1.95, r * 0.16, '#e8b34b');
 }
 
-export function text(ctx, value, x, y, size, fill, align = 'center', weight = 700) {
-  ctx.font = `${weight} ${size}px Georgia, 'Times New Roman', serif`;
-  ctx.textAlign = align; ctx.textBaseline = 'middle';
-  ctx.fillStyle = fill; ctx.fillText(value, x, y);
+export function cat(c, x, y, s, col, bow = null) {
+  ell(c, x, y, 17 * s, 12 * s, col);                       // body
+  circ(c, x + 15 * s, y - 11 * s, 10 * s, col);            // head
+  poly(c, [[x + 8 * s, y - 18 * s], [x + 11 * s, y - 27 * s], [x + 15 * s, y - 19 * s]], col);
+  poly(c, [[x + 17 * s, y - 19 * s], [x + 22 * s, y - 27 * s], [x + 24 * s, y - 17 * s]], col);
+  c.strokeStyle = col; c.lineWidth = 5 * s; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(x - 15 * s, y + 2 * s);
+  c.quadraticCurveTo(x - 30 * s, y - 4 * s, x - 27 * s, y - 20 * s); c.stroke();
+  circ(c, x + 18 * s, y - 12 * s, 1.7 * s, '#22222e');
+  circ(c, x + 24 * s, y - 8 * s, 1.4 * s, '#e88ca0');
+  if (bow) {
+    poly(c, [[x + 12 * s, y - 24 * s], [x + 4 * s, y - 29 * s], [x + 5 * s, y - 19 * s]], bow);
+    poly(c, [[x + 12 * s, y - 24 * s], [x + 20 * s, y - 29 * s], [x + 19 * s, y - 19 * s]], bow);
+    circ(c, x + 12 * s, y - 24 * s, 2.6 * s, bow);
+  }
 }
 
-// --- Grand Tour finish: light, shadow, grain and vignette -----------------
-export function shadow(ctx, x, y, rx, ry = rx * 0.28, alpha = 0.22) {
-  ellipse(ctx, x, y, rx, ry, `rgba(20,12,40,${alpha})`);
-}
-export function glow(ctx, x, y, r, colour) {
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, colour); g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-}
-export function grain(ctx, seed, count = 420, alpha = 0.05) {
+export function grainAndVignette(c, w, h, seed) {
   const rng = makeRng(seed);
-  for (let i = 0; i < count; i++) {
-    const light = rng() > 0.5;
-    circle(ctx, rng() * 600, rng() * 600, 0.8 + rng() * 1.7,
-      light ? `rgba(255,255,255,${alpha})` : `rgba(10,6,30,${alpha})`);
-  }
-}
-export function vignette(ctx, strength = 0.20) {
-  const g = ctx.createRadialGradient(300, 290, 240, 300, 300, 470);
+  c.fillStyle = 'rgba(255,255,255,.05)';
+  for (let i = 0; i < 260; i++) c.fillRect(rng() * w, rng() * h, 1.6, 1.6);
+  c.fillStyle = 'rgba(0,0,0,.06)';
+  for (let i = 0; i < 200; i++) c.fillRect(rng() * w, rng() * h, 1.6, 1.6);
+  const g = c.createRadialGradient(w / 2, h / 2, h * 0.42, w / 2, h / 2, h * 0.95);
   g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, `rgba(16,8,36,${strength})`);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, 600, 600);
-  // inner gilt pinstripe, like a museum mount
-  ctx.strokeStyle = 'rgba(255,232,163,0.35)'; ctx.lineWidth = 3;
-  ctx.strokeRect(7, 7, 586, 586);
+  g.addColorStop(1, 'rgba(10,6,24,.28)');
+  c.fillStyle = g; c.fillRect(0, 0, w, h);
 }
-export function bunting(ctx, x1, y1, x2, y2, sag, colours) {
-  const n = 9;
-  curve(ctx, x1, y1, (x1 + x2) / 2, Math.max(y1, y2) + sag, x2, y2, 'rgba(60,40,30,0.65)', 2.5);
-  for (let i = 1; i < n; i++) {
-    const t = i / n;
-    const x = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * ((x1 + x2) / 2) + t * t * x2;
-    const y = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * (Math.max(y1, y2) + sag) + t * t * y2;
-    poly(ctx, [[x - 11, y], [x + 11, y], [x, y + 24]], colours[i % colours.length]);
-  }
-}
-export function sparkles(ctx, seed, count, colour = 'rgba(255,232,163,0.8)') {
+
+export function sparkleField(c, w, h, seed, n, col, ymax = 1) {
   const rng = makeRng(seed);
-  for (let i = 0; i < count; i++) star(ctx, 24 + rng() * 552, 24 + rng() * 552, 3 + rng() * 5, colour);
+  for (let i = 0; i < n; i++) {
+    const x = rng() * w, y = rng() * h * ymax, r = 1 + rng() * 2.2;
+    c.globalAlpha = 0.35 + rng() * 0.65;
+    star(c, x, y, r * 2.2, col);
+  }
+  c.globalAlpha = 1;
 }

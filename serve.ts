@@ -18,4 +18,4 @@ createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
     res.end(body);
   } catch { res.writeHead(404).end('not found'); }
-}).listen(8080, () => console.log('Twinlight Atelier at http://localhost:8080'));
+}).listen(8080, () => console.log('The Twin Gallery at http://localhost:8080'));

@@ -1,310 +1,299 @@
-// Render — the atelier frame: HUD, the two framed paintings, the twin
-// magnifier lens, markers, hint pulse, combo meter and every overlay.
-import { circle, ellipse, glow, gradient, line, makeRng, rect, roundRect, star, text } from './brush.js';
-import { LEVELS, SCENE, TOTAL_DIFFS } from './levels.js';
-import { DIFFICULTIES, comboMultiplier, difficulty, level, rankTitle, remaining } from './state.js';
-import { paintAlpine, paintHarbor, paintMarket } from './scenes-outdoor.js';
-import { paintBakery, paintGlasshouse, paintLibrary } from './scenes-indoor.js';
-import { paintDesert, paintReef } from './scenes-extra.js';
-import { finishPainting } from './scenes-detail.js';
+// render.js — gallery wall, twin framed panels, HUD, markers, lens, overlays.
+import { LEVELS, MODES } from './levels.js';
+import { game, levelDef, remaining, comboMul, PANEL, SCENE, W, H } from './state.js';
+import { makeRng, rr, circ, star } from './brush.js';
+import { isMuted } from './audio.js';
 
-export const VIEW = { w: 1280, h: 840 };
-export const PANELS = [
-  { x: 34, y: 142, size: 584, label: 'ORIGINAL' },
-  { x: 662, y: 142, size: 584, label: 'THE TWIN' },
-];
-const PAINTERS = {
-  harbor: paintHarbor, bakery: paintBakery, market: paintMarket,
-  alpine: paintAlpine, glasshouse: paintGlasshouse, library: paintLibrary,
-  reef: paintReef, desert: paintDesert,
-};
+const GOLD = '#e8b34b', CREAM = '#f6ead2', INK = '#241a38';
 
-export function panelScenePoint(panel, px, py) {
-  const p = PANELS[panel];
-  return { x: ((px - p.x) / p.size) * SCENE, y: ((py - p.y) / p.size) * SCENE };
-}
-export function inPanel(px, py) {
-  return PANELS.findIndex((p) => px >= p.x && px <= p.x + p.size && py >= p.y && py <= p.y + p.size);
+function text(c, str, x, y, size, col = CREAM, align = 'left', weight = 700, font = 'Georgia, "Times New Roman", serif') {
+  c.fillStyle = col;
+  c.font = `${weight} ${size}px ${font}`;
+  c.textAlign = align;
+  c.textBaseline = 'middle';
+  c.fillText(str, x, y);
 }
 
-export function layoutButtons(game) {
-  const b = [];
-  if (game.screen === 'title') {
-    Object.values(DIFFICULTIES).forEach((mode, i) => b.push({
-      id: `difficulty:${mode.id}`, x: 248 + i * 272, y: 392, w: 240, h: 56,
-      label: { relaxed: 'Relaxed · 1.5× time', classic: 'Classic · original hunt', expert: 'Expert · 1.5× score' }[mode.id],
-    }));
-    b.push({ id: 'start', x: 465, y: 470, w: 350, h: 66, label: '▶  Start the grand tour' });
-    LEVELS.forEach((lv, i) => b.push({
-      id: `level:${i}`, x: 223 + i * 105, y: 586, w: 98, h: 62,
-      label: `${i + 1}. ${['Dawn','Bakery','Market','Cabin','Glass','Library','Reef','Caravan'][i]}`,
-    }));
-  } else if (game.screen === 'playing' || game.screen === 'paused') {
-    b.push({ id: 'hint', x: 1046, y: 742, w: 200, h: 52, label: `◎ Hint (${game.hintsLeft})  H` });
-    b.push({ id: 'lens', x: 862, y: 742, w: 168, h: 52, label: game.lensOn ? '⌕ Lens ON  M' : '⌕ Lens off  M' });
-    b.push({ id: 'pause', x: 34, y: 742, w: 150, h: 52, label: game.screen === 'paused' ? '▶ Resume' : '❚❚ Pause  P' });
-    b.push({ id: 'restart', x: 198, y: 742, w: 170, h: 52, label: '↻ Restart  R' });
-    if (game.screen === 'paused') b.push({ id: 'resume', x: 490, y: 430, w: 300, h: 64, label: '▶  Keep hunting' });
-  } else if (game.screen === 'levelComplete') {
-    b.push({ id: 'next', x: 490, y: 556, w: 300, h: 64, label: 'Next painting  →' });
-    b.push({ id: 'replay', x: 490, y: 632, w: 300, h: 50, label: 'Replay for more stars' });
-  } else if (game.screen === 'timeUp') {
-    b.push({ id: 'retry', x: 490, y: 556, w: 300, h: 64, label: '↻  Try this painting again' });
-    b.push({ id: 'gallery', x: 490, y: 632, w: 300, h: 50, label: 'Back to the gallery' });
-  } else if (game.screen === 'victory') {
-    b.push({ id: 'again', x: 490, y: 616, w: 300, h: 64, label: '↻  Tour again' });
+export function panelSceneOrigin(panel) {
+  return { x: (panel ? PANEL.rightX : PANEL.leftX) + 2, y: PANEL.y + PANEL.sceneDy };
+}
+
+function drawPanel(c, panel, now) {
+  const px = panel ? PANEL.rightX : PANEL.leftX;
+  const { x: sx, y: sy } = panelSceneOrigin(panel);
+  // gilt frame
+  const g = c.createLinearGradient(px, PANEL.y, px, PANEL.y + PANEL.h);
+  g.addColorStop(0, '#c9973f'); g.addColorStop(0.5, '#8a6425'); g.addColorStop(1, '#c9973f');
+  c.fillStyle = g;
+  rr(c, px - 4, PANEL.y - 4, PANEL.w + 8, PANEL.h + 8, 14); c.fill();
+  c.fillStyle = '#2c2145';
+  rr(c, px, PANEL.y, PANEL.w, PANEL.h, 10); c.fill();
+  // label strip
+  text(c, panel ? '✦  THE TWIN  ✦' : 'ORIGINAL', px + PANEL.w / 2, PANEL.y + 13, 16, GOLD, 'center', 800);
+  // scene, clipped
+  c.save();
+  rr(c, sx, sy, SCENE.w, SCENE.h, 6); c.clip();
+  c.translate(sx, sy);
+  const diffs = new Set(panel ? levelDef().diffs.map((d) => d.id) : []);
+  levelDef().paint(c, (id) => diffs.has(id));
+  c.restore();
+  // found markers on both panels
+  for (const df of levelDef().diffs) {
+    if (!game.found.has(df.id)) continue;
+    const pop = game.popMarks.find((p) => p.id === df.id);
+    const age = pop ? Math.min(1, (now - pop.at) / 380) : 1;
+    const scale = 1 + (1 - age) * 0.9;
+    marker(c, sx + df.x, sy + df.y, Math.min(df.r, 46) * scale, '#2ee6a8');
+    if (df.alt) marker(c, sx + df.alt[0], sy + df.alt[1], Math.min(df.r, 46) * scale, '#2ee6a8');
   }
-  return b;
-}
-
-function paintScene(ctx, game, twin) {
-  PAINTERS[level(game).id](ctx, (id) => twin && level(game).diffs.some((d) => d.id === id));
-  finishPainting(ctx, level(game));
-}
-
-function drawMarkers(ctx, game, panelIndex, now) {
-  for (const d of level(game).diffs) {
-    if (!game.found.has(d.id)) continue;
-    const age = game.lastFind && game.lastFind.id === d.id ? now - game.lastFind.at : 9999;
-    const pop = age < 450 ? 1 + 0.55 * Math.sin((age / 450) * Math.PI) : 1;
-    ctx.beginPath(); ctx.arc(d.x, d.y, d.r * pop, 0, Math.PI * 2);
-    ctx.strokeStyle = '#06d6a0'; ctx.lineWidth = 7; ctx.stroke();
-    ctx.beginPath(); ctx.arc(d.x, d.y, d.r * pop + 6, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 3; ctx.stroke();
-    circle(ctx, d.x + d.r * 0.72, d.y - d.r * 0.72, 15, '#06d6a0');
-    line(ctx, d.x + d.r * 0.72 - 7, d.y - d.r * 0.72, d.x + d.r * 0.72 - 2, d.y - d.r * 0.72 + 6, '#ffffff', 4);
-    line(ctx, d.x + d.r * 0.72 - 2, d.y - d.r * 0.72 + 6, d.x + d.r * 0.72 + 8, d.y - d.r * 0.72 - 6, '#ffffff', 4);
-  }
-  if (game.hintId && game.screen === 'playing') {
-    const d = level(game).diffs.find((v) => v.id === game.hintId);
-    if (d) {
-      const pulse = d.r + 16 + Math.sin(now / 160) * 9;
-      ctx.beginPath(); ctx.arc(d.x, d.y, pulse, 0, Math.PI * 2);
-      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 6; ctx.setLineDash([14, 10]); ctx.stroke(); ctx.setLineDash([]);
-      star(ctx, d.x, d.y - pulse - 14, 13, '#ffd166');
+  // hint ring pulses on both panels
+  if (game.hintId && now < game.hintUntil) {
+    const df = levelDef().diffs.find((d) => d.id === game.hintId);
+    if (df) {
+      const pulse = 1 + Math.sin(now / 160) * 0.14;
+      c.strokeStyle = '#ffd94d'; c.lineWidth = 4; c.setLineDash([11, 8]);
+      c.lineDashOffset = -now / 28;
+      c.beginPath(); c.arc(sx + df.x, sy + df.y, Math.max(df.r, 40) * pulse, 0, 7); c.stroke();
+      c.setLineDash([]);
     }
   }
-  for (const m of game.wrongMarks) {
-    if (m.panel !== panelIndex) continue;
-    const a = Math.max(0, 1 - (now - m.at) / 900);
-    ctx.strokeStyle = `rgba(239,71,111,${a})`; ctx.lineWidth = 7; ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(m.x - 16, m.y - 16); ctx.lineTo(m.x + 16, m.y + 16);
-    ctx.moveTo(m.x + 16, m.y - 16); ctx.lineTo(m.x - 16, m.y + 16);
-    ctx.stroke();
+  // miss marks
+  for (const m of game.missMarks) {
+    if (m.panel !== panel || now > m.until) continue;
+    const a = (m.until - now) / 900;
+    c.strokeStyle = `rgba(255,90,90,${a})`; c.lineWidth = 5; c.lineCap = 'round';
+    const x = sx + m.x, y = sy + m.y, r = 15;
+    c.beginPath();
+    c.moveTo(x - r, y - r); c.lineTo(x + r, y + r);
+    c.moveTo(x + r, y - r); c.lineTo(x - r, y + r);
+    c.stroke();
+  }
+  // keyboard reticle, mirrored
+  if (game.useReticle && game.screen === 'play') {
+    const x = sx + game.reticle.x, y = sy + game.reticle.y;
+    c.strokeStyle = 'rgba(255,255,255,.95)'; c.lineWidth = 2.6;
+    c.beginPath(); c.arc(x, y, 17, 0, 7); c.stroke();
+    c.beginPath();
+    c.moveTo(x - 25, y); c.lineTo(x - 9, y); c.moveTo(x + 9, y); c.lineTo(x + 25, y);
+    c.moveTo(x, y - 25); c.lineTo(x, y - 9); c.moveTo(x, y + 9); c.lineTo(x, y + 25);
+    c.stroke();
+    circ(c, x, y, 2.6, '#ffffff');
   }
 }
 
-// The twin lens: a magnifying glass at the SAME spot on both paintings at
-// once, so a difference can be compared enlarged side by side.
-function drawLens(ctx, game, twin, now, lens) {
-  if (!lens || !game.lensOn || game.screen !== 'playing') return;
-  const R = 80, zoom = 1.75;
-  const cx = Math.max(R * 0.55, Math.min(SCENE - R * 0.55, lens.x));
-  const cy = Math.max(R * 0.55, Math.min(SCENE - R * 0.55, lens.y));
-  ctx.save();
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-  ctx.translate(cx, cy); ctx.scale(zoom, zoom); ctx.translate(-lens.x, -lens.y);
-  paintScene(ctx, game, twin);
-  drawMarkers(ctx, game, twin ? 1 : 0, now);
-  ctx.restore();
-  ctx.save();
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-  ellipse(ctx, cx - 34, cy - 48, 52, 24, 'rgba(255,255,255,0.20)', -0.6);
-  ctx.restore();
-  ctx.beginPath(); ctx.arc(cx, cy, R + 4, 0, Math.PI * 2);
-  ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 11; ctx.stroke();
-  ctx.beginPath(); ctx.arc(cx, cy, R + 4, 0, Math.PI * 2);
-  ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 5; ctx.stroke();
-  const hx = cx + (R + 6) * 0.72, hy = cy + (R + 6) * 0.72;
-  line(ctx, hx, hy, hx + 44, hy + 44, '#8a5a2b', 17);
-  line(ctx, hx, hy, hx + 44, hy + 44, '#c9973f', 9);
-  const labelY = Math.max(8, cy - R - 34);
-  roundRect(ctx, cx - 58, labelY, 116, 30, 15, 'rgba(27,18,48,0.88)');
-  text(ctx, '⌕ TWIN LENS ×2', cx, labelY + 16, 16, '#ffd166');
-  circle(ctx, lens.x, lens.y, 4, '#ffd166');
+function marker(c, x, y, r, col) {
+  c.strokeStyle = col; c.lineWidth = 5;
+  c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowBlur = 6;
+  c.beginPath(); c.arc(x, y, r, 0, 7); c.stroke();
+  c.shadowBlur = 0;
+  // check badge
+  const bx = x + r * 0.74, by = y - r * 0.74;
+  circ(c, bx, by, 13, col);
+  c.strokeStyle = '#0c3527'; c.lineWidth = 3.6; c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath();
+  c.moveTo(bx - 6, by + 0.5); c.lineTo(bx - 1.6, by + 5); c.lineTo(bx + 6.5, by - 5);
+  c.stroke();
 }
 
-function drawPanel(ctx, game, panelIndex, now, lens) {
-  const p = PANELS[panelIndex];
-  const twin = panelIndex === 1;
-  roundRect(ctx, p.x - 10, p.y - 34, p.size + 20, p.size + 46, 16, '#8a5a2b');
-  roundRect(ctx, p.x - 5, p.y - 29, p.size + 10, p.size + 36, 12, '#c9973f');
-  text(ctx, twin ? '✦ THE TWIN ✦' : 'ORIGINAL', p.x + p.size / 2, p.y - 15, 19, '#2b1d3f');
-  ctx.save();
-  ctx.beginPath(); ctx.rect(p.x, p.y, p.size, p.size); ctx.clip();
-  ctx.translate(p.x, p.y); ctx.scale(p.size / SCENE, p.size / SCENE);
-  paintScene(ctx, game, twin);
-  drawMarkers(ctx, game, panelIndex, now);
-  drawLens(ctx, game, twin, now, lens);
-  ctx.restore();
+function drawLens(c) {
+  if (!game.lens || game.screen !== 'play') return;
+  const focus = game.useReticle
+    ? { x: game.reticle.x, y: game.reticle.y }
+    : pointerScene();
+  if (!focus) return;
+  const R = 74, zoom = 2;
+  for (const panel of [0, 1]) {
+    const { x: sx, y: sy } = panelSceneOrigin(panel);
+    const cx = sx + focus.x, cy = sy + focus.y;
+    c.save();
+    c.beginPath(); c.arc(cx, cy, R, 0, 7); c.clip();
+    c.translate(cx, cy); c.scale(zoom, zoom); c.translate(-focus.x, -focus.y);
+    const diffs = new Set(panel ? levelDef().diffs.map((d) => d.id) : []);
+    levelDef().paint(c, (id) => diffs.has(id));
+    c.restore();
+    c.strokeStyle = GOLD; c.lineWidth = 6;
+    c.beginPath(); c.arc(cx, cy, R, 0, 7); c.stroke();
+    c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 2;
+    c.beginPath(); c.arc(cx, cy, R - 5, 0, 7); c.stroke();
+    // handle
+    c.strokeStyle = '#8a5a2b'; c.lineWidth = 13; c.lineCap = 'round';
+    c.beginPath();
+    c.moveTo(cx + R * 0.68, cy + R * 0.68);
+    c.lineTo(cx + R * 0.68 + 44, cy + R * 0.68 + 44);
+    c.stroke();
+    // label
+    c.fillStyle = 'rgba(36,26,56,.88)';
+    rr(c, cx - 52, cy - R - 26, 104, 22, 11); c.fill();
+    text(c, 'TWIN LENS ×2', cx, cy - R - 15, 12.5, GOLD, 'center', 800);
+  }
 }
 
-function drawHud(ctx, game, now) {
-  text(ctx, 'TWINLIGHT ATELIER', 34, 32, 29, '#ffd166', 'left');
-  text(ctx, `${level(game).name} — ${level(game).place}`, 34, 64, 18, '#e9e4ff', 'left', 400);
+export function pointerScene() {
+  if (!game.pointer) return null;
+  for (const panel of [0, 1]) {
+    const { x: sx, y: sy } = panelSceneOrigin(panel);
+    const x = game.pointer.x - sx, y = game.pointer.y - sy;
+    if (x >= 0 && x <= SCENE.w && y >= 0 && y <= SCENE.h) return { panel, x, y };
+  }
+  return null;
+}
+
+function drawHud(c, now) {
+  const lvl = levelDef();
+  text(c, 'THE TWIN GALLERY', 26, 30, 27, GOLD, 'left', 800);
+  text(c, `${lvl.name} — ${lvl.sub}`, 26, 60, 16.5, '#d9cdea', 'left', 400);
+  // level chips
   LEVELS.forEach((lv, i) => {
-    const x = 40 + i * 32;
-    circle(ctx, x, 94, 11, i < game.levelIndex || game.stars[i] ? '#06d6a0' : i === game.levelIndex ? '#ffd166' : '#4a3f6b');
-    text(ctx, String(i + 1), x, 95, 13, '#241a38');
+    const x = 26 + i * 40, y = 92;
+    circ(c, x + 14, y, 14, i === game.level ? GOLD : game.stars[i] ? '#2ee6a8' : 'rgba(255,255,255,.16)');
+    text(c, String(i + 1), x + 14, y + 1, 15, i === game.level ? INK : CREAM, 'center', 800);
+    if (game.stars[i]) star(c, x + 14, y - 19, 6, GOLD);
   });
-  text(ctx, `${difficulty(game).label} tour`, 312, 95, 16, '#a99ad1', 'left', 400);
-  roundRect(ctx, 430, 12, 420, 90, 16, 'rgba(255,255,255,0.09)');
-  ctx.beginPath(); ctx.roundRect(430, 12, 420, 90, 16);
-  ctx.strokeStyle = 'rgba(255,209,102,0.45)'; ctx.lineWidth = 2; ctx.stroke();
-  text(ctx, `FOUND ${game.found.size} / ${level(game).diffs.length}`, 640, 42, 37, '#ffffff');
-  const left = remaining(game);
-  text(ctx, left === 0 ? 'ALL DIFFERENCES FOUND!' : `${left} difference${left === 1 ? '' : 's'} still hiding`,
-    640, 76, 21, left <= 2 && left > 0 ? '#ffd166' : '#b8f1dd');
-  level(game).diffs.forEach((d, i) => {
-    const x = 640 + (i - (level(game).diffs.length - 1) / 2) * 24;
-    circle(ctx, x, 94, 6.5, game.found.has(d.id) ? '#06d6a0' : '#5b4a8a');
+  text(c, `${MODES[game.mode].label} tour`, 282, 93, 15, '#b7a8d9', 'left', 400);
+  // centre counter card
+  c.fillStyle = 'rgba(58,44,92,.92)';
+  rr(c, 452, 10, 376, 96, 16); c.fill();
+  c.strokeStyle = 'rgba(232,179,75,.65)'; c.lineWidth = 2;
+  rr(c, 452, 10, 376, 96, 16); c.stroke();
+  text(c, `FOUND  ${game.found.size} / ${lvl.diffs.length}`, 640, 40, 37, '#ffffff', 'center', 800);
+  const left = remaining();
+  text(c, left === 0 ? 'Every difference found!' : `${left} difference${left === 1 ? '' : 's'} still hiding`,
+    640, 74, 19, '#9fe8c9', 'center', 600);
+  lvl.diffs.forEach((df, i) => {
+    const x = 640 + (i - (lvl.diffs.length - 1) / 2) * 26;
+    circ(c, x, 96, 6.5, game.found.has(df.id) ? '#2ee6a8' : 'rgba(255,255,255,.22)');
   });
-  text(ctx, `SCORE ${game.score.toLocaleString('en-US')}`, 1246, 32, 27, '#ffffff', 'right');
-  const combo = comboMultiplier(game);
-  const hot = game.streak >= 3;
-  roundRect(ctx, 1022, 48, 224, 26, 13, 'rgba(20,12,40,0.55)');
-  const fill = Math.min(1, game.streak / 8);
-  if (fill > 0) roundRect(ctx, 1030, 67, Math.max(10, 208 * fill), 5, 2.5, hot ? '#ff8c42' : '#ffd166');
-  text(ctx, game.streak >= 2 ? `🔥 COMBO ×${combo.toFixed(1)} · streak ${game.streak}` : `mistakes ${game.mistakes} · −${difficulty(game).wrongPenalty}s each`,
-    1134, 59, 16, game.streak >= 2 ? '#ffb703' : '#c9bfe8');
-  const total = game.levelTime || level(game).time;
-  const frac = Math.max(0, Math.min(1, game.timeLeft / total));
-  roundRect(ctx, 940, 84, 306, 20, 10, 'rgba(255,255,255,0.14)');
-  const urgent = game.timeLeft <= 15 && game.screen === 'playing';
-  const barColour = urgent ? (Math.sin(now / 130) > 0 ? '#ef476f' : '#ff8fa3') : frac < 0.35 ? '#ffb703' : '#06d6a0';
-  if (frac > 0) roundRect(ctx, 940, 84, Math.max(20, 306 * frac), 20, 10, barColour);
-  text(ctx, `⏱ ${Math.ceil(game.timeLeft)}s`, 928, 94, 20, urgent ? '#ff8fa3' : '#e9e4ff', 'right');
-}
-
-function drawButton(ctx, b, primary, selected = false) {
-  roundRect(ctx, b.x, b.y, b.w, b.h, 14,
-    selected ? '#06d6a0' : primary ? '#ffd166' : 'rgba(255,255,255,0.12)');
-  ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 14);
-  ctx.strokeStyle = selected ? '#b8f1dd' : primary ? '#c9973f' : 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = selected ? 3.5 : 2; ctx.stroke();
-  const size = b.w < 110 ? 17 : b.label.length > 26 ? 15.5 : b.h >= 60 ? 24 : 18;
-  text(ctx, b.label, b.x + b.w / 2, b.y + b.h / 2 + 1, size,
-    selected || primary ? '#1d2b26' : '#f2ecff');
-}
-
-function overlayCard(ctx, title, lines) {
-  rect(ctx, 0, 0, VIEW.w, VIEW.h, 'rgba(18,11,34,0.72)');
-  roundRect(ctx, 310, 176, 660, 544, 24, '#2b1d47');
-  ctx.beginPath(); ctx.roundRect(310, 176, 660, 544, 24);
-  ctx.strokeStyle = '#c9973f'; ctx.lineWidth = 4; ctx.stroke();
-  text(ctx, title, 640, 248, 44, '#ffd166');
-  lines.forEach((entry, i) => {
-    const [value, size, colour] = Array.isArray(entry) ? entry : [entry, 22, '#e9e4ff'];
-    text(ctx, value, 640, 308 + i * 42, size, colour, 'center', size >= 30 ? 700 : 400);
-  });
-}
-
-function starsRow(ctx, count, cx, y, size = 30) {
-  for (let i = 0; i < 3; i++) star(ctx, cx + (i - 1) * (size * 2.2), y, size, i < count ? '#ffd166' : '#4a3f6b');
-}
-
-function confetti(ctx, now) {
-  const rng = makeRng(2026);
-  const colours = ['#ffd166', '#06d6a0', '#ff8fa3', '#4cc9f0', '#c77dff'];
-  for (let i = 0; i < 90; i++) {
-    const x = rng() * VIEW.w;
-    const y = ((rng() * VIEW.h + now * (0.03 + rng() * 0.05)) % (VIEW.h + 30)) - 15;
-    ctx.save(); ctx.translate(x, y); ctx.rotate(rng() * 6 + now / 700);
-    rect(ctx, -6, -3, 12, 6, colours[i % colours.length]);
-    ctx.restore();
+  // score + combo + timer, right
+  text(c, `SCORE ${game.score.toLocaleString('en-US')}`, 1254, 28, 26, '#ffffff', 'right', 800);
+  if (game.streak >= 2) {
+    c.fillStyle = 'rgba(255,140,60,.2)';
+    rr(c, 1036, 46, 218, 30, 15); c.fill();
+    text(c, `🔥 COMBO ×${comboMul().toFixed(1)} · streak ${game.streak}`, 1145, 62, 16.5, '#ffb347', 'center', 800);
+  } else {
+    text(c, 'streak builds your combo', 1254, 61, 15, '#b7a8d9', 'right', 400);
   }
+  const secs = Math.max(0, Math.ceil(game.timeLeft));
+  const frac = Math.max(0, game.timeLeft / game.timeTotal);
+  const danger = game.timeLeft <= 15 && game.screen === 'play';
+  text(c, `⏱ ${secs}s`, 966, 93, 20, danger && Math.floor(now / 300) % 2 ? '#ff7a7a' : CREAM, 'right', 800);
+  c.fillStyle = 'rgba(255,255,255,.16)';
+  rr(c, 978, 83, 276, 19, 9); c.fill();
+  c.fillStyle = danger ? '#ff5a5a' : frac > 0.4 ? '#2ee6a8' : '#ffb347';
+  if (frac > 0.01) { rr(c, 978, 83, Math.max(19, 276 * frac), 19, 9); c.fill(); }
 }
 
-export function draw(ctx, game, now, reticle, lens = null) {
-  gradient(ctx, 0, 0, VIEW.w, VIEW.h, [[0, '#241a38'], [0.6, '#2e2150'], [1, '#1b1230']]);
-  const rngDots = [[90, 790], [1180, 60], [640, 828], [1200, 800], [60, 60]];
-  rngDots.forEach(([x, y], i) => star(ctx, x, y, 7 + i, 'rgba(255,209,102,0.35)'));
-  glow(ctx, 640, 430, 560, 'rgba(120,90,220,0.16)');
-  drawHud(ctx, game, now);
-  drawPanel(ctx, game, 0, now, lens);
-  drawPanel(ctx, game, 1, now, lens);
-  if (reticle && game.screen === 'playing') {
-    for (const p of PANELS) {
-      const x = p.x + (reticle.x / SCENE) * p.size, y = p.y + (reticle.y / SCENE) * p.size;
-      ctx.beginPath(); ctx.arc(x, y, 26, 0, Math.PI * 2);
-      ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3.5; ctx.stroke();
-      line(ctx, x - 36, y, x - 14, y, '#ffd166', 3.5); line(ctx, x + 14, y, x + 36, y, '#ffd166', 3.5);
-      line(ctx, x, y - 36, x, y - 14, '#ffd166', 3.5); line(ctx, x, y + 14, x, y + 36, '#ffd166', 3.5);
+export const BUTTONS = [
+  { id: 'pause', label: () => '❚❚  Pause   P', x: 26, w: 168 },
+  { id: 'restart', label: () => '↻  Restart   R', x: 206, w: 178 },
+  { id: 'lens', label: () => `◎  Lens ${game.lens ? 'ON' : 'OFF'}   L`, x: 896, w: 178 },
+  { id: 'hint', label: () => `✦  Hint (${game.hintsLeft})   H`, x: 1086, w: 168 },
+];
+
+function drawBottom(c, now) {
+  for (const b of BUTTONS) {
+    c.fillStyle = 'rgba(58,44,92,.92)';
+    rr(c, b.x, 702, b.w, 62, 14); c.fill();
+    c.strokeStyle = 'rgba(217,205,234,.5)'; c.lineWidth = 1.8;
+    rr(c, b.x, 702, b.w, 62, 14); c.stroke();
+    text(c, b.label(), b.x + b.w / 2, 734, 19, CREAM, 'center', 700);
+  }
+  // caption pill
+  c.fillStyle = 'rgba(74,56,110,.95)';
+  rr(c, 398, 702, 484, 62, 31); c.fill();
+  const msg = now < game.captionUntil ? game.caption
+    : 'Click a difference on either painting';
+  text(c, msg, 640, 734, 19.5, '#ffe9b0', 'center', 700);
+  text(c, `sound ${isMuted() ? 'off' : 'on'} · S`, 640, 786, 13.5, 'rgba(217,205,234,.55)', 'center', 400);
+}
+
+function overlayCard(c, title, lines, accent = GOLD) {
+  c.fillStyle = 'rgba(16,10,34,.72)';
+  c.fillRect(0, 0, W, H);
+  c.fillStyle = 'rgba(44,33,72,.97)';
+  rr(c, 340, 196, 600, 408, 24); c.fill();
+  c.strokeStyle = accent; c.lineWidth = 3;
+  rr(c, 340, 196, 600, 408, 24); c.stroke();
+  text(c, title, 640, 262, 44, accent, 'center', 800);
+  lines.forEach((ln, i) => text(c, ln, 640, 326 + i * 38, 21, CREAM, 'center', 500));
+}
+
+function drawOverlay(c, now) {
+  const lvl = levelDef();
+  if (game.screen === 'title') {
+    c.fillStyle = 'rgba(16,10,34,.66)';
+    c.fillRect(0, 0, W, H);
+    text(c, 'THE TWIN GALLERY', 640, 210, 64, GOLD, 'center', 800);
+    text(c, 'Six paired paintings · fifty-six quiet lies', 640, 262, 24, CREAM, 'center', 500);
+    text(c, 'Each twin hides differences. Click them on either panel before the timer runs out.', 640, 308, 20, '#d9cdea', 'center', 400);
+    text(c, 'Sweep the Twin Lens (L) to magnify the same spot on both paintings at once.', 640, 340, 20, '#d9cdea', 'center', 400);
+    // mode buttons
+    ['relaxed', 'classic', 'expert'].forEach((m, i) => {
+      const x = 400 + i * 172;
+      c.fillStyle = game.mode === m ? GOLD : 'rgba(58,44,92,.95)';
+      rr(c, x, 386, 156, 56, 14); c.fill();
+      text(c, MODES[m].label, x + 78, 415, 22, game.mode === m ? INK : CREAM, 'center', 800);
+    });
+    text(c, 'Relaxed: 1.5× time, 5 hints · Classic: 3 hints · Expert: 0.72× time, 1 hint, 1.5× score', 640, 472, 16.5, '#b7a8d9', 'center', 400);
+    c.fillStyle = '#2ee6a8';
+    rr(c, 500, 506, 280, 68, 18); c.fill();
+    text(c, '▶  ENTER THE GALLERY', 640, 541, 24, '#0c3527', 'center', 800);
+    text(c, 'or press 1–6 to jump to a painting · arrows + Enter also mark', 640, 612, 17, '#d9cdea', 'center', 400);
+  } else if (game.screen === 'pause') {
+    overlayCard(c, 'Paused', ['The paintings hold their breath.', '', 'Press P or click to keep hunting.']);
+  } else if (game.screen === 'complete') {
+    const stars = game.stars[game.level];
+    overlayCard(c, `${lvl.name} — Complete!`, [
+      `All ${lvl.diffs.length} differences found`,
+      `Score ${game.score.toLocaleString('en-US')} · best streak ${game.bestStreak}`,
+      '',
+      game.level < LEVELS.length - 1 ? 'Press Enter for the next painting' : 'Press Enter to finish the tour',
+    ], '#2ee6a8');
+    for (let i = 0; i < 3; i++) star(c, 640 + (i - 1) * 64, 300, 26, i < stars ? GOLD : 'rgba(255,255,255,.2)');
+  } else if (game.screen === 'over') {
+    overlayCard(c, 'Time’s Up', [
+      `${remaining()} difference${remaining() === 1 ? '' : 's'} stayed hidden in ${lvl.name}.`,
+      `Score ${game.score.toLocaleString('en-US')}`,
+      '',
+      'Press R to try this painting again',
+    ], '#ff8a7a');
+  } else if (game.screen === 'victory') {
+    const total = game.stars.reduce((a, b) => a + b, 0);
+    overlayCard(c, '🏆 Grand Tour Complete!', [
+      `All six paintings solved · ${total} of 18 stars`,
+      `Final score ${game.score.toLocaleString('en-US')} · best streak ${game.bestStreak}`,
+      '',
+      'Press Enter to walk the gallery again',
+    ], GOLD);
+    // confetti
+    const rng = makeRng(4242);
+    const cols = ['#e2483d', '#f2c14e', '#2ee6a8', '#e88ca0', '#88a8d8'];
+    for (let i = 0; i < 130; i++) {
+      const x = rng() * W, y = (rng() * H + now / 14) % H;
+      c.save(); c.translate(x, y); c.rotate(rng() * 3 + now / 500);
+      c.fillStyle = cols[i % cols.length];
+      c.fillRect(-5, -3, 10, 6);
+      c.restore();
     }
   }
-  if (game.message && now < game.messageUntil) {
-    roundRect(ctx, 382, 744, 464, 48, 24, 'rgba(255,209,102,0.16)');
-    text(ctx, game.message, 640, 769, 19, '#ffe8a3');
-  } else if (game.screen === 'playing') {
-    text(ctx, 'Click either painting · move for the twin lens · H hint · M lens · P pause', 640, 769, 17, '#a99ad1', 'center', 400);
-  }
-  const buttons = layoutButtons(game);
-  buttons.forEach((b, i) => drawButton(ctx, b,
-    i === 0 && game.screen !== 'playing' && game.screen !== 'paused' && game.screen !== 'title'));
+}
 
-  if (game.screen === 'title') {
-    rect(ctx, 0, 0, VIEW.w, VIEW.h, 'rgba(18,11,34,0.55)');
-    roundRect(ctx, 196, 56, 888, 728, 26, 'rgba(36,26,63,0.97)');
-    ctx.beginPath(); ctx.roundRect(196, 56, 888, 728, 26);
-    ctx.strokeStyle = '#c9973f'; ctx.lineWidth = 4; ctx.stroke();
-    glow(ctx, 640, 150, 300, 'rgba(255,209,102,0.20)');
-    text(ctx, '✦ TWINLIGHT ATELIER ✦', 640, 128, 50, '#ffd166');
-    text(ctx, 'The Grand Tour — eight paired paintings, sixty-eight little lies.', 640, 176, 24, '#e9e4ff', 'center', 400);
-    text(ctx, 'Each twin hides differences from its original: a repainted lighthouse, a cat', 640, 224, 20, '#c9bfe8', 'center', 400);
-    text(ctx, 'without its bow, a pearl turned to gold, a duck on the oasis. Click them all!', 640, 252, 20, '#c9bfe8', 'center', 400);
-    text(ctx, '⌕  Twin lens magnifies both paintings at once   ·   🔥 combos multiply finds', 640, 296, 20, '#b8f1dd');
-    text(ctx, 'Wrong clicks cost seconds · hints pulse a ring · stars rate every painting', 640, 330, 19, '#b8f1dd', 'center', 400);
-    text(ctx, 'CHOOSE YOUR TOUR', 640, 372, 17, '#a99ad1');
-    text(ctx, '— or jump straight to a painting —', 640, 566, 17, '#a99ad1', 'center', 400);
-    buttons.forEach((b) => {
-      const selected = b.id === `difficulty:${game.difficulty}`;
-      drawButton(ctx, b, b.id === 'start', selected);
-      if (b.id.startsWith('level:')) {
-        const lv = LEVELS[Number(b.id.slice(6))];
-        text(ctx, `${lv.diffs.length} diffs`, b.x + b.w / 2, b.y + 48, 13.5, '#a99ad1', 'center', 400);
-      }
-    });
-    text(ctx, 'Mouse or arrows + Enter · H hint · M lens · P pause · R restart', 640, 688, 17, '#a99ad1', 'center', 400);
-    text(ctx, 'Harbor · Bakery · Market · Alpine · Glasshouse · Library · Reef · Desert', 640, 722, 17, '#ffd166', 'center', 400);
-  } else if (game.screen === 'paused') {
-    overlayCard(ctx, 'Paused', ['The paintings wait, patiently.',
-      `Found ${game.found.size} of ${level(game).diffs.length} · ${Math.ceil(game.timeLeft)}s left`]);
-    buttons.filter((b) => b.id === 'resume').forEach((b) => drawButton(ctx, b, true));
-  } else if (game.screen === 'levelComplete') {
-    confetti(ctx, now);
-    overlayCard(ctx, `${level(game).name} — solved!`, [
-      [`+${game.levelScore.toLocaleString('en-US')} points`, 34, '#ffffff'],
-      `Mistakes ${game.mistakes} · best streak ×${game.bestStreak} · ${Math.ceil(game.timeLeft)}s to spare`,
-      `Score ${game.score.toLocaleString('en-US')} · next: ${LEVELS[game.levelIndex + 1]?.name ?? ''}`,
-    ]);
-    starsRow(ctx, game.stars[game.levelIndex] || 1, 640, 472);
-    buttons.forEach((b, i) => drawButton(ctx, b, i === 0));
-  } else if (game.screen === 'timeUp') {
-    overlayCard(ctx, 'Time is up', [
-      `You found ${game.found.size} of ${level(game).diffs.length} in ${level(game).name}.`,
-      `${remaining(game)} difference${remaining(game) === 1 ? '' : 's'} still hiding in the twin.`,
-      'The rings show what you caught — hunt the rest.',
-    ]);
-    buttons.forEach((b, i) => drawButton(ctx, b, i === 0));
-  } else if (game.screen === 'victory') {
-    confetti(ctx, now);
-    const stars = game.stars.reduce((a, b) => a + (b || 0), 0);
-    overlayCard(ctx, 'The Atelier is yours!', [
-      [`${TOTAL_DIFFS} differences found across eight paintings`, 25, '#ffffff'],
-      [`Final score ${game.score.toLocaleString('en-US')} · best streak ×${game.bestStreak}`, 25, '#ffffff'],
-      [`${stars} of 24 stars — ${rankTitle(game)}`, 28, '#ffd166'],
-      [`${difficulty(game).label} tour · ${game.totalMistakes} mistakes in all`, 19, '#c9bfe8'],
-    ]);
-    starsRow(ctx, Math.min(3, Math.round(stars / 8)), 640, 500);
-    LEVELS.forEach((lv, i) => {
-      const x = 392 + i * 71;
-      roundRect(ctx, x - 31, 532, 62, 52, 9, 'rgba(255,255,255,0.09)');
-      text(ctx, lv.name.split(' ').pop(), x, 548, 12.5, '#e9e4ff');
-      for (let s = 0; s < 3; s++) {
-        star(ctx, x + (s - 1) * 17, 570, 8, s < (game.stars[i] || 0) ? '#ffd166' : '#4a3f6b');
-      }
-    });
-    buttons.forEach((b) => drawButton(ctx, b, true));
+export function render(c, now) {
+  // gallery wall
+  const g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#241a3e'); g.addColorStop(0.6, '#1d1533'); g.addColorStop(1, '#150f28');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  const rng = makeRng(11);
+  for (let i = 0; i < 46; i++) star(c, rng() * W, rng() * H, 3 + rng() * 4, 'rgba(232,179,75,.16)');
+  c.save();
+  if (now < game.shakeUntil) {
+    const s = (game.shakeUntil - now) / 260;
+    c.translate((Math.random() - 0.5) * 7 * s, (Math.random() - 0.5) * 5 * s);
   }
+  drawHud(c, now);
+  drawPanel(c, 0, now);
+  drawPanel(c, 1, now);
+  drawLens(c);
+  drawBottom(c, now);
+  c.restore();
+  if (game.screen !== 'play') drawOverlay(c, now);
 }
