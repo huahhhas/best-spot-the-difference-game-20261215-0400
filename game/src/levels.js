@@ -1,4 +1,4 @@
-// Twinlight Atelier — the six paired paintings and every hidden difference.
+// Twinlight Atelier: Grand Tour — eight paired paintings, 68 differences.
 // Coordinates live in each painting's own 600x600 space; the painter draws
 // the left panel plain and the right panel with each difference applied,
 // so a difference's circle always sits on the thing that changed.
@@ -87,6 +87,41 @@ export const LEVELS = [
       diff('candle', 206, 452, 36, 'A candle went out'),
       diff('gear', 492, 430, 44, 'A gear turned to copper'),
       diff('rug', 300, 522, 44, 'The rug medallion changed'),
+    ],
+  },
+  {
+    id: 'reef', name: 'Coral Reef', place: 'Painting VII · treasure under the waves',
+    time: 170, hints: 3, sky: '#0b5e6b',
+    diffs: [
+      diff('turtle', 148, 150, 46, 'The turtle shell was repainted'),
+      diff('bubbles', 386, 92, 38, 'A bubble trail vanished'),
+      diff('jelly', 486, 128, 42, 'The jellyfish turned violet'),
+      diff('leader', 318, 216, 40, 'The lead fish changed colour'),
+      diff('coral', 92, 348, 44, 'A coral branch turned teal'),
+      diff('seahorse', 528, 322, 40, 'The seahorse turned around'),
+      diff('anchor', 196, 428, 42, 'The anchor lost its rope'),
+      diff('anemone', 512, 452, 42, 'The anemone bloomed purple'),
+      diff('pearl', 308, 486, 44, 'The pearl turned to gold'),
+      diff('starfish', 104, 522, 38, 'The starfish changed colour'),
+      diff('chest', 452, 528, 46, 'The treasure gems changed'),
+    ],
+  },
+  {
+    id: 'desert', name: 'Desert Caravan', place: 'Painting VIII · sunset at the oasis',
+    time: 185, hints: 3, sky: '#ff9e6b',
+    diffs: [
+      diff('firststar', 92, 88, 38, 'The first star appeared early'),
+      diff('birds', 392, 108, 40, 'A desert bird flew off'),
+      diff('coconuts', 118, 214, 42, 'Coconuts ripened on the palm'),
+      diff('tentflag', 478, 238, 40, 'The tent flag changed shape'),
+      diff('lanternpost', 196, 312, 40, 'A caravan lantern turned blue'),
+      diff('tentstripe', 478, 348, 46, 'The tent was re-striped'),
+      diff('saddle', 308, 386, 46, 'The camel blanket changed'),
+      diff('pondduck', 128, 442, 40, 'A duck landed on the oasis'),
+      diff('cactusflower', 544, 448, 40, 'The cactus flowered'),
+      diff('pots', 196, 506, 42, 'A clay pot went missing'),
+      diff('rugpattern', 330, 520, 46, 'The rug pattern changed'),
+      diff('crate', 452, 502, 42, 'The crate mark changed'),
     ],
   },
 ];
