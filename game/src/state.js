@@ -6,6 +6,23 @@ export const WRONG_TIME_PENALTY = 4;
 export const HINT_COST = 150;
 export const FIND_POINTS = 200;
 
+// Three ways to tour the atelier. Relaxed is a Sunday stroll with extra
+// hints; Expert trades time and hints for a 1.5x score multiplier.
+export const DIFFICULTIES = {
+  relaxed: { id: 'relaxed', label: 'Relaxed', blurb: '1.5x time · +2 hints · gentle', timeScale: 1.5, hintBonus: 2, wrongPenalty: 2, scoreScale: 0.8 },
+  classic: { id: 'classic', label: 'Classic', blurb: 'the original hunt', timeScale: 1, hintBonus: 0, wrongPenalty: 4, scoreScale: 1 },
+  expert: { id: 'expert', label: 'Expert', blurb: '0.7x time · 1 hint · 1.5x score', timeScale: 0.7, hintBonus: -2, wrongPenalty: 6, scoreScale: 1.5 },
+};
+export function difficulty(game) { return DIFFICULTIES[game.difficulty] ?? DIFFICULTIES.classic; }
+export function setDifficulty(game, id) {
+  if (DIFFICULTIES[id]) game.difficulty = id;
+  return difficulty(game);
+}
+// Combo tier from the current streak: x1.0 cold, up to x1.8 on fire.
+export function comboMultiplier(game) {
+  return 1 + Math.min(8, Math.max(0, game.streak)) * 0.1;
+}
+
 export function createGame() {
   return {
     screen: 'title', // title | playing | paused | levelComplete | timeUp | victory
@@ -18,6 +35,7 @@ export function createGame() {
     hintId: null,
     hintUntil: 0,
     timeLeft: LEVELS[0].time,
+    levelTime: LEVELS[0].time,
     streak: 0,
     bestStreak: 0,
     totalFound: 0,
@@ -28,6 +46,9 @@ export function createGame() {
     lastFind: null, // {id, at} for the marker pop animation
     wrongMarks: [], // {x, y, panel, at}
     startedAt: 0,
+    difficulty: 'classic',
+    lensOn: true, // twin magnifier lens follows the pointer (M toggles)
+    foundLog: [], // labels of differences found this painting, newest last
   };
 }
 
@@ -39,9 +60,12 @@ export function startLevel(game, index, now) {
   game.found = new Set();
   game.levelScore = 0;
   game.mistakes = 0;
-  game.hintsLeft = level(game).hints;
+  const mode = difficulty(game);
+  game.hintsLeft = Math.max(1, level(game).hints + mode.hintBonus);
   game.hintId = null;
-  game.timeLeft = level(game).time;
+  game.timeLeft = Math.round(level(game).time * mode.timeScale);
+  game.levelTime = game.timeLeft;
+  game.foundLog = [];
   game.streak = 0;
   game.wrongMarks = [];
   game.lastFind = null;
@@ -68,13 +92,14 @@ export function guess(game, x, y, panel, now) {
     game.streak += 1;
     game.bestStreak = Math.max(game.bestStreak, game.streak);
     const streakBonus = Math.min(120, (game.streak - 1) * 30);
-    const gained = FIND_POINTS + streakBonus;
+    const gained = Math.round((FIND_POINTS + streakBonus) * comboMultiplier(game) * difficulty(game).scoreScale);
+    game.foundLog.push(hit.label);
     game.score += gained;
     game.levelScore += gained;
     game.lastFind = { id: hit.id, at: now };
     if (game.hintId === hit.id) game.hintId = null;
     if (remaining(game) === 0) {
-      const timeBonus = Math.round(game.timeLeft) * 5;
+      const timeBonus = Math.round(game.timeLeft * 5 * difficulty(game).scoreScale);
       game.score += timeBonus;
       game.levelScore += timeBonus;
       game.stars[game.levelIndex] = starRating(game);
@@ -93,9 +118,10 @@ export function guess(game, x, y, panel, now) {
   game.mistakes += 1;
   game.totalMistakes += 1;
   game.streak = 0;
-  game.timeLeft = Math.max(0, game.timeLeft - WRONG_TIME_PENALTY);
+  const penalty = difficulty(game).wrongPenalty;
+  game.timeLeft = Math.max(0, game.timeLeft - penalty);
   game.wrongMarks.push({ x, y, panel, at: now });
-  say(game, `Not a difference — ${WRONG_TIME_PENALTY} seconds lost`, now, 1400);
+  say(game, `Not a difference — ${penalty} seconds lost`, now, 1400);
   if (game.timeLeft <= 0) game.screen = 'timeUp';
   return 'wrong';
 }
@@ -129,7 +155,7 @@ export function tick(game, dtSeconds, now) {
 
 export function starRating(game) {
   const clean = game.mistakes === 0;
-  const swift = game.timeLeft >= level(game).time * 0.35;
+  const swift = game.timeLeft >= (game.levelTime || level(game).time) * 0.35;
   if (clean && swift) return 3;
   if (game.mistakes <= 2 || swift) return 2;
   return 1;
@@ -137,8 +163,8 @@ export function starRating(game) {
 
 export function rankTitle(game) {
   const stars = game.stars.reduce((a, b) => a + (b || 0), 0);
-  if (stars >= 16) return 'Master of Twinlight';
-  if (stars >= 12) return 'Eagle-eyed Curator';
-  if (stars >= 8) return 'Gallery Detective';
+  if (stars >= 21) return 'Master of Twinlight';
+  if (stars >= 16) return 'Eagle-eyed Curator';
+  if (stars >= 10) return 'Gallery Detective';
   return 'Apprentice Spotter';
 }
