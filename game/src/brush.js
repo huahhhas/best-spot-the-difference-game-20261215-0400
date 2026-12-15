@@ -108,3 +108,44 @@ export function text(ctx, value, x, y, size, fill, align = 'center', weight = 70
   ctx.textAlign = align; ctx.textBaseline = 'middle';
   ctx.fillStyle = fill; ctx.fillText(value, x, y);
 }
+
+// --- Grand Tour finish: light, shadow, grain and vignette -----------------
+export function shadow(ctx, x, y, rx, ry = rx * 0.28, alpha = 0.22) {
+  ellipse(ctx, x, y, rx, ry, `rgba(20,12,40,${alpha})`);
+}
+export function glow(ctx, x, y, r, colour) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, colour); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+}
+export function grain(ctx, seed, count = 420, alpha = 0.05) {
+  const rng = makeRng(seed);
+  for (let i = 0; i < count; i++) {
+    const light = rng() > 0.5;
+    circle(ctx, rng() * 600, rng() * 600, 0.8 + rng() * 1.7,
+      light ? `rgba(255,255,255,${alpha})` : `rgba(10,6,30,${alpha})`);
+  }
+}
+export function vignette(ctx, strength = 0.20) {
+  const g = ctx.createRadialGradient(300, 290, 240, 300, 300, 470);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, `rgba(16,8,36,${strength})`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 600, 600);
+  // inner gilt pinstripe, like a museum mount
+  ctx.strokeStyle = 'rgba(255,232,163,0.35)'; ctx.lineWidth = 3;
+  ctx.strokeRect(7, 7, 586, 586);
+}
+export function bunting(ctx, x1, y1, x2, y2, sag, colours) {
+  const n = 9;
+  curve(ctx, x1, y1, (x1 + x2) / 2, Math.max(y1, y2) + sag, x2, y2, 'rgba(60,40,30,0.65)', 2.5);
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    const x = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * ((x1 + x2) / 2) + t * t * x2;
+    const y = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * (Math.max(y1, y2) + sag) + t * t * y2;
+    poly(ctx, [[x - 11, y], [x + 11, y], [x, y + 24]], colours[i % colours.length]);
+  }
+}
+export function sparkles(ctx, seed, count, colour = 'rgba(255,232,163,0.8)') {
+  const rng = makeRng(seed);
+  for (let i = 0; i < count; i++) star(ctx, 24 + rng() * 552, 24 + rng() * 552, 3 + rng() * 5, colour);
+}
