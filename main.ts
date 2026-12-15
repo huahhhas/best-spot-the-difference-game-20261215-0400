@@ -1,4 +1,6 @@
-// Twinlight Atelier hand-in (Node 22, standard library only).
+// Twinlight Atelier — Grand Tour hand-in (Node 22, standard library only).
+// Eight paired paintings, 68 differences, twin magnifier lens, three
+// difficulty modes and a combo meter; all art is drawn in code on canvas.
 // Copies game/ and screenshots/ beside this file to /output (or
 // MAKEFUN_OUTPUT_DIR outside the grader) and writes dossier.json with
 // buildDossier from the kit's vendored library, unchanged.
@@ -29,7 +31,7 @@ if (existsSync(join(here, 'screenshots'))) {
 const dossier = buildDossier(out, caps);
 writeFileSync(join(out, 'dossier.json'), dossier);
 const shots = existsSync(join(here, 'screenshots'))
-  ? ['1-cover.jpg', '2-harbor.jpg', '3-hint.jpg', '4-victory.jpg'].filter((name) =>
+  ? ['1-cover.jpg', '2-market.jpg', '3-desert.jpg', '4-victory.jpg'].filter((name) =>
       existsSync(join(out, 'screenshots', name)),
     )
   : [];
